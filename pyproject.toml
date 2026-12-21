@@ -1,6 +1,6 @@
 [project]
 name = "comfyui-succy-pack"
-version = "0.3.0"
+version = "0.3.1"
 description = "Film-machine nodes for ComfyUI: MiniMax H3 video and image Director, Cast and Scenes, live (no Queue) picture nodes, Console, Multi Math / Parse, loops and VRAM tools, on a kit that survives frontend updates."
 readme = "README.md"
 license = { file = "LICENSE" }

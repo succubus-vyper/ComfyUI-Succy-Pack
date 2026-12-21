@@ -4,6 +4,7 @@ cuts). The file is read where it lives in ComfyUI's input folder, never copied, 
 from __future__ import annotations
 
 import json
+import math
 import os
 import sys
 
@@ -43,16 +44,18 @@ def video_path(name):
     return path
 
 
-def parse_vid_data(raw, total_s):
+def parse_vid_data(raw, total_s, first_s=0.0):
     """vid_data -> the Track's reading of it (In / Out / ends and the LLM block, D-793). ✨ Watch is born on, "Same for all" unless
-    her pieces have notes. The Attach and the ✂ Edit / 🎞 Ref of a piece are its Scene's (D-792): the ones saved here are not read."""
+    her pieces have notes. The Attach and the ✂ Edit / 🎞 Ref of a piece are its Scene's (D-792): the ones saved here are not read.
+    In never comes before the first picture (D-798): the piece would be short of frames and ahead of its sound."""
     try:
         data = raw if isinstance(raw, dict) else json.loads(raw or "{}")
     except ValueError:
         data = {}
     data = data if isinstance(data, dict) else {}
     noted = any(isinstance(x, dict) and str(x.get("note") or "").strip() for x in data.get("slices") or [])
-    return TC.parse_track_data({"enhance_on": True, "per_piece": noted, **data}, total_s=total_s)
+    in_s = max(float(data.get("in_s") or 0.0), first_s)
+    return TC.parse_track_data({"enhance_on": True, "per_piece": noted, **data, "in_s": in_s}, total_s=total_s)
 
 
 def build_slices(parsed, skip_scenes=""):
@@ -117,7 +120,8 @@ def meta_of(path):
     m = M.video_metadata(path)
     if not m.get("frames"):
         raise ValueError(f"Succy Vid ref: no video frames in {os.path.basename(path)}")
-    return {"duration_s": round(m["dur_s"], 4), "fps": m["fps"], "frames": m["frames"], "w": m["w"], "h": m["h"],
+    first = math.floor(M.first_picture(path) * 1000 + 1e-6) / 1000        # never past the picture: the reader would skip it
+    return {"duration_s": round(first + m["dur_s"], 4), "first_s": first, "fps": m["fps"], "frames": m["frames"], "w": m["w"], "h": m["h"],
             "has_sound": bool(m.get("has_sound"))}
 
 

@@ -51,7 +51,7 @@ class Succy_Vid_Ref:
     def build(self, file, audio="video", skip_scenes="", vid_data="{}", unique_id=None):
         path = VC.video_path(file)
         meta = VC.meta_of(path)
-        parsed = VC.parse_vid_data(vid_data, meta["duration_s"])
+        parsed = VC.parse_vid_data(vid_data, meta["duration_s"], meta.pop("first_s"))
         slices = VC.build_slices(parsed, skip_scenes)
         if audio == "video" and not meta["has_sound"]:
             print(f"[Succy] ⚠ Vid ref: {file} has no sound: its Scenes play the Track, or their own.")

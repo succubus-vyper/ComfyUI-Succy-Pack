@@ -187,6 +187,14 @@ def _probe(path, mtime_ns, size, in_s, out_s):
         return {}
 
 
+def first_picture(path):
+    """D-798: the second the file's first picture shows at. Not always 0: a download can start its sound earlier (her coub: 0.12)."""
+    if is_gif(path):
+        return 0.0
+    with av.open(path) as c:
+        return max(0.0, next((float(f.time) for f in c.decode(video=0) if f.time is not None), 0.0))
+
+
 def video_length(path, in_s=None, out_s=None):
     """D-749: the seconds of the video frames inside the trim."""
     return video_metadata(path, in_s, out_s).get("dur_s")

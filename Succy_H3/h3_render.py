@@ -30,6 +30,7 @@ try:
 except ImportError:                         # pragma: no cover
     from . import h3_core as core           # type: ignore
     from . import h3_plan as P              # type: ignore
+import director_media                       # noqa: E402  (h3_plan puts Succy_Director on the path)
 
 FILES = ("video.mp4", "last.png", "tail.latent")
 MEDIA_CAP = 24                              # loaded Cast media kept during ONE Run (cleared at the end)
@@ -821,10 +822,13 @@ class Backend:
             return self._remember(("clip", item["id"]), lambda: _read_video(_input_path(item["file"]), a,
                                                                             (float(b) - a) if b is not None else 0.0))
         fps, drop, keep = core.const("FPS"), int(t["drop"]), int(t["keep"])
-        head = min(drop, int(round(a * fps)))
 
         def load():
-            fr, au = _read_video(_input_path(item["file"]), max(0.0, a - head / fps), (head + keep) / fps)
+            path = _input_path(item["file"])
+            first = director_media.first_picture(path)          # D-798: from 0 the window would lose the frames before it
+            at = max(a, first)
+            head = min(drop, int(round((at - first) * fps)))
+            fr, au = _read_video(path, max(first, at - head / fps), (head + keep) / fps)
             if head < drop:
                 fr = torch.cat([fr[:1].expand(drop - head, *fr.shape[1:]), fr])
                 if au is not None:
