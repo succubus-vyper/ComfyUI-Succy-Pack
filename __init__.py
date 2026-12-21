@@ -228,7 +228,14 @@ NODES = {
         "folder":   "Succy_Track",
         "py_file":  "Succy_Audio_Track.py",
         "class":    "Succy_Audio_Track",
-        "display":  "Succy - 🎵Audio Track",
+        "display":  "Succy Track ref",
+        "category": "Succy Pack",
+    },
+    "Succy_Vid_Ref": {
+        "folder":   "Succy_Vid_Ref",
+        "py_file":  "Succy_Vid_Ref.py",
+        "class":    "Succy_Vid_Ref",
+        "display":  "Succy Vid ref",
         "category": "Succy Pack",
     },
     "Succy_H3_Hybrid": {

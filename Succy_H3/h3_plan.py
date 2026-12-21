@@ -65,7 +65,11 @@ ANCHORED = ("Last frame", "Last frame + sound", "Latent relay")
 SOUNDED = ("Last frame + sound", "Latent relay")
 FALLBACK_ATTACH = "Last frame + sound"      # D-390 B: where an Attach that can't work here falls back (and says so)
 SLOT = {"image": "pic", "video": "vid", "audio": "snd"}
-EDIT_WHY = "an Edit source clip starts the video on its own first frame (Reference, New shot, no First / Last frames)."
+EDIT_WHY = "an Edit source clip gives the scene its frames and its length (Reference, no First / Last frames)."
+# D-789: the Attaches an Edit scene cannot take
+EDIT_OFF = {"Carry clip": "Carry clip sends a second video over the Edit source. Pick Last frame or Latent relay.",
+            "Last frame + sound": f"Last frame + sound holds a {TRIM}-frame head, its picture is the frame before the In: picture "
+                                  f"and source would be {TRIM - LAST_FRAME_CUT} frames apart. Pick Last frame or Latent relay."}
 EDIT_SOUND_WHY = "the Edit source's ♪ is this scene's only sound. Switch its ♪ off to use the others."
 TRACK_SOUND_WHY = "the Audio Track (Exclusive) is this scene's only sound, the Edit source's ♪ is not used."
 
@@ -127,22 +131,29 @@ def timing(duration, anchored, cut=None):
             "render_s": render / fps}
 
 
-def edit_timing(video_s):
+def edit_timing(video_s, cut=0, snap=True):
     """D-749: a scene with an Edit source lasts as long as the clip -> (timing, why not). keep = the clip's own frames at 24 fps,
-    render = the next 17k + 5, nothing cut from the head: frame 0 of the take is frame 0 of the clip. The frames past the clip
-    (tail_drop: the clip's last picture held, h3_render.edit_clip) are cut from the end. video_s = the clip's seconds after its
-    trim (director_media.video_length), None = not readable. why = the block's words when H3 cannot make it."""
+    render = the next 17k + 5 over cut + keep. cut = the head an Attach holds (D-789): the source is read that many frames
+    before its In and they are dropped as usual, so frame `cut` of the take is the In. The frames past the clip (tail_drop: the
+    clip's last picture held, h3_render.edit_clip) are cut from the end. A clip within 2 frames of a valid length is snapped to
+    it: a 25 / 30 fps source never cuts exactly on the 24 fps grid. video_s = the clip's seconds after its trim
+    (director_media.video_length), None = not readable. why = the block's words when H3 cannot make it. snap=False: a Succy Vid
+    ref piece (D-790), its length already chosen on the 24 fps grid by the Director: the cut she set stays where it is."""
     fps = core.const("FPS")
     if video_s is None:
         return None, "its length cannot be read, so the scene has no duration. Use another file, or set it to Ref."
     keep = int(round(float(video_s) * fps))
     if keep < 5:
         return None, f"too short: {_plural(keep, 'frame')} at {fps:g} fps, H3 needs at least 5."
-    render = core.align_frame_count(keep)
+    up = core.align_frame_count(keep + cut) - cut
+    near = min((g for g in (up - 17, up) if g >= 5), key=lambda g: abs(g - keep))
+    keep = near if snap and abs(near - keep) <= 2 else keep
+    render = core.align_frame_count(keep + cut)
     if render > TRAINED_MAX:
-        return None, f"too long: {float(video_s):.2f} s, H3 takes {TRAINED_MAX / fps:.2f} s at most. Trim the clip."
-    return {"keep": keep, "render": render, "overlap": 0, "drop": 0, "keep_s": keep / fps, "render_s": render / fps, "edit": True,
-            **({"tail_drop": render - keep} if render > keep else {})}, None
+        return None, (f"too long: {float(video_s):.2f} s, H3 takes {(TRAINED_MAX - cut) / fps:.2f} s at most"
+                      f"{' after its Attach' if cut else ''}. Trim the clip.")
+    return {"keep": keep, "render": render, "overlap": cut, "drop": cut, "keep_s": keep / fps, "render_s": render / fps,
+            "edit": True, **({"tail_drop": render - cut - keep} if render > cut + keep else {})}, None
 
 
 def hands_tail(t):
@@ -533,7 +544,7 @@ def _fx_place(start, onset, lead, t, drop_s, notes, floor=0.0):
     itself would put it (a `#` with no line before it keeps the file's moment)."""
     own = drop_s + max(0.0, float(onset) - float(start))
     hit = max(own, drop_s + float(lead) + FX_GAP_S, floor) if float(lead) > 0 else own
-    end = t["keep_s"] if t.get("edit") else t["render_s"]     # D-749: an Edit scene is seen up to the clip's end
+    end = drop_s + t["keep_s"] if t.get("edit") else t["render_s"]     # D-749: an Edit scene is seen up to the clip's end
     last = end - FX_TAIL_S
     if float(lead) > 0 and hit > last:    # the file's own moment is never moved
         notes.append(_note("fit", "warn", "soundtrack", f"the sound effect should start at {hit:.2f} s (after the lines before "
@@ -617,8 +628,7 @@ def preflight(facts, c=None):
     want = facts.get("attach")
     attach = want if prev and want in ATTACHES else "New shot"
     first, last = facts.get("first_frame"), facts.get("last_frame")
-    # Keep the historical auto selection in fields, even when R39 masks it.
-    if attach in ANCHORED and not edit:
+    if attach in ANCHORED:
         first = None
     origin = facts.get("track_origin", "none")
     allow_flow = not edit and origin != "skip"
@@ -650,12 +660,6 @@ def preflight(facts, c=None):
     off = {}
     if not prev:
         _state(states, "attach", show=False, value="New shot", rule="R1")
-    elif edit:
-        off = {a: ("R39", EDIT_WHY) for a in ATTACHES[1:]}
-        _state(states, "attach", False, why=EDIT_WHY, value="New shot", rule="R39")
-        if attach != "New shot":
-            notes.append(_note("R39", "info", "attach", f"{want} is kept for later: {EDIT_WHY}"))
-        attach = "New shot"
     else:
         ps, size = facts.get("prev_size"), facts.get("size")
         if facts.get("start_from"):
@@ -669,9 +673,11 @@ def preflight(facts, c=None):
             off["Carry clip"] = ("R4", "Carry clip rides on a reference video: only in Reference mode.")
         elif len(videos) >= cap:
             off["Carry clip"] = ("R5", f"All {cap} video slots are taken. Free one, or pick another Attach.")
+        if edit:
+            off.update((a, ("R39", why)) for a, why in EDIT_OFF.items())
         if attach in off:
             rule, why = off[attach]
-            attach = FALLBACK_ATTACH
+            attach = "Last frame" if edit else FALLBACK_ATTACH
             notes.append(_note(rule, "warn", "attach", f"{why} Using {attach} for now."))
     for opt, (rule, why) in off.items():
         _state(states, "attach:" + opt, False, why=why, value=attach, rule=rule)
@@ -679,7 +685,7 @@ def preflight(facts, c=None):
     if attach == "Latent relay" and previous and previous.get("edit") and not hands_tail(previous):
         why = (f"Latent relay can't continue seg {pn}: it lasts as long as its Edit source, {previous['keep']} frames, and the latent "
                + (f"tail needs {TRIM}" if previous["keep"] < TRIM else "tail only ends on H3's frame grid (17k + 5)")
-               + ". Pick Last frame or Last frame + sound.")
+               + (". Pick Last frame." if edit else ". Pick Last frame or Last frame + sound."))
         _state(states, "attach:Latent relay", False, why=why, value=attach, rule="R41")
         notes.append(_note("R41", "block", "attach", why))
     if facts.get("prev_turn") and facts.get("prev_attach") != "Latent relay" and "Latent relay" not in off:
@@ -724,7 +730,8 @@ def preflight(facts, c=None):
     timed = None
     if edit:
         if "video_s" in src or src.get("dur_s") is not None:
-            timed, why = edit_timing(src.get("video_s", src.get("dur_s")))
+            cut = (LAST_FRAME_CUT if attach == "Last frame" else TRIM) if attach in ANCHORED else 0
+            timed, why = edit_timing(src.get("video_s", src.get("dur_s")), cut, snap=not src.get("sliced"))
             if why:
                 notes.append(_note("R40", "block", "duration", f"Edit source {src.get('tag') or ''}: {why}".replace(" :", ":")))
             else:

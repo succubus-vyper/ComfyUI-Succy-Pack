@@ -678,25 +678,71 @@ def export_source(file):
     return path
 
 
+def _export_window(src, opts):
+    """(start, end) seconds of the piece she set on the timeline (the Collect's Start / End), or None = the whole film. end 0 = to its end."""
+    import av
+    try:
+        a, b = max(0.0, float(opts.get("start") or 0)), float(opts.get("end") or 0)
+    except (AttributeError, TypeError, ValueError):
+        return None
+    if a <= 0 and b <= 0:
+        return None
+    with av.open(src) as inp:
+        v = inp.streams.video[0]
+        half = 0.5 / float(v.average_rate or 24)
+        total = float(v.duration * v.time_base) if v.duration else float(inp.duration or 0) / av.time_base
+    if b <= 0 or b >= total - half:
+        b = float("inf")
+    if a < half and b == float("inf"):
+        return None
+    if b <= a:
+        raise ValueError("Start is after End: nothing to download")
+    return a, b
+
+
+def _cut_sound(frame, at, window):
+    """The part of a resampled sound frame (its first sample at `at` seconds) inside the window, or None."""
+    import av
+    sr, n = frame.sample_rate, frame.samples
+    a = max(0, int(round((window[0] - at) * sr)))
+    b = n if window[1] == float("inf") else min(n, int(round((window[1] - at) * sr)))
+    if b <= a:
+        return None
+    if a == 0 and b == n:
+        return frame
+    ch = 1 if frame.format.is_planar else len(frame.layout.channels)
+    out = av.AudioFrame.from_ndarray(frame.to_ndarray()[:, a * ch:b * ch].copy(order="C"), format=frame.format.name, layout=frame.layout.name)
+    out.sample_rate = sr
+    return out
+
+
 def export_video(src, opts):
-    """The film at `src` as she asked -> (bytes, file name, content type). As made (mp4, high, sound, workflow) = the very file."""
+    """The film at `src` as she asked -> (bytes, file name, content type). As made (mp4, high, sound, workflow) = the very file,
+    unless `start` / `end` (seconds) take a piece of it."""
     o = export_options(opts)
     stem = os.path.splitext(os.path.basename(src))[0]
     if o["format"] == "asis":                                   # D-607: As came (the Preview's mkv / mov...): the very file
         import mimetypes
         with open(src, "rb") as f:
             return f.read(), os.path.basename(src), mimetypes.guess_type(src)[0] or "application/octet-stream"
-    if o == EXPORT_DEFAULT:
+    window = _export_window(src, opts)
+    if o == EXPORT_DEFAULT and not window:
         with open(src, "rb") as f:
             return f.read(), stem + ".mp4", _TYPES["mp4"]
     import av
+    if window:
+        stem += f"_from{window[0]:.2f}s" + ("" if window[1] == float("inf") else f"_to{window[1]:.2f}s")
     fmt = o["format"]
     buf = io.BytesIO()
     with av.open(src) as inp:
         vin = inp.streams.video[0]
         rate = vin.average_rate or vin.guessed_rate or 24
+        half = 0.5 / float(rate)
+
+        def wanted(fr):
+            return not window or window[0] - half <= fr.time < window[1] - half
         if fmt == "gif":                                        # PIL's adaptive palette: far kinder than a fixed 256 colours
-            pics = [fr.to_image().convert("RGB").quantize(colors=_GIF_COLORS[o["quality"]]) for fr in inp.decode(vin)]
+            pics = [fr.to_image().convert("RGB").quantize(colors=_GIF_COLORS[o["quality"]]) for fr in inp.decode(vin) if wanted(fr)]
             if not pics:
                 raise ValueError("no frames")
             pics[0].save(buf, format="GIF", save_all=True, append_images=pics[1:], loop=0,
@@ -718,14 +764,23 @@ def export_video(src, opts):
             aus = out.add_stream("aac" if fmt == "mp4" else "libopus", rate=sr)
             res = av.AudioResampler(format=aus.codec_context.format.name if aus.codec_context.format else "fltp",
                                     layout=ain.codec_context.layout.name if ain.codec_context.layout else "stereo", rate=sr)
+        heard = None                                            # samples of sound gone by, from its first one's time
         for pkt in inp.demux(*[x for x in (vin, ain) if x is not None]):
             for fr in pkt.decode():
                 if pkt.stream.type == "video":
+                    if not wanted(fr):
+                        continue
                     fr.pts = None
                     for p in vs.encode(fr.reformat(format="yuv420p")):
                         out.mux(p)
                 else:
+                    if heard is None:
+                        heard = int(round((fr.time or 0.0) * sr))
                     for rf in res.resample(fr):
+                        at, heard = heard / sr, heard + rf.samples
+                        rf = _cut_sound(rf, at, window) if window else rf
+                        if rf is None:
+                            continue
                         rf.pts = None
                         for p in aus.encode(rf):
                             out.mux(p)

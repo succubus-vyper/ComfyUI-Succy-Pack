@@ -1466,6 +1466,10 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
         it = by_id.get(r.get("ref")) or {}
         return it.get("name") or "?"
 
+    def clip_desc(clip, role):
+        """D-789: the ✨ times the Edit source from its In, an attached Edit's video starts drop_s before it."""
+        return shift_times(_desc(clip), t["drop_s"], t["render_s"])[0] if role == "edit" and t["drop"] else _desc(clip)
+
     def lit(c):
         """D-743 / D-765: any Subject with 2+ photos in Each photo (`view`s): its look = the views of the photos THIS scene sends."""
         imgs = c.get("images") or []
@@ -1536,6 +1540,7 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
         if it.get("video_alias"):
             media.append([_hash_of(it, None, by_id), it.get("in_s"), it.get("out_s"), r["role"]])
         path = read(it.get("file"))
+        desc = clip_desc(it, r["role"])
         want = min(4, budget)
         frames = video_frames(path, want, float(it.get("in_s") or 0.0), it.get("out_s")) if (path and want > 0) else []
         if frames:
@@ -1546,10 +1551,10 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
             if not it.get("video_alias"):
                 media.append(_hash_of(it, None, by_id))
             span = f"Images {a}-{img_n}" if len(frames) > 1 else f"Image {a}"
-            lines.append(f"{span} = {tag}: \"{it.get('name', '?')}\" (clip, {len(frames)} frames spread over it){_desc(it)}."
+            lines.append(f"{span} = {tag}: \"{it.get('name', '?')}\" (clip, {len(frames)} frames spread over it){desc}."
                          + (EDIT_SOURCE if r["role"] == "edit" else ""))
         else:
-            lines.append(f"{tag}: \"{it.get('name', '?')}\" (clip; frames not attached here){_desc(it)}."
+            lines.append(f"{tag}: \"{it.get('name', '?')}\" (clip; frames not attached here){desc}."
                          + (EDIT_SOURCE if r["role"] == "edit" else ""))
 
     track_times = []
@@ -1846,7 +1851,7 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
             clip = by_id.get(r.get("ref")) or {}
             if clip.get("video_alias"):
                 clip = {**clip, "tag": "", "seen": clip.get("scene_seen", {}).get(str(scene["n"]), clip.get("seen"))}
-            lines.append(f"{alias}: {({'carry': 'continuation source', 'edit': 'source video of the edit'}).get(r['role'], 'video reference')}{_desc(clip)}.")
+            lines.append(f"{alias}: {({'carry': 'continuation source', 'edit': 'source video of the edit'}).get(r['role'], 'video reference')}{clip_desc(clip, r['role'])}.")
             if r.get("intent"):
                 lines.append(f"What to take from {alias}: {r['intent']}\nExpress this relationship in the shot and in "
                              f"retention_analysis for {alias}. Match how the requested aspect relates to the target.")
@@ -1906,7 +1911,7 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
 
     vis_end = _visible_end_s(t)
     tl = [f"TIMING (computed, do not change):",
-          f"Target video length: {t['keep_s']:.2f} s ({t['keep']} frames at {t['fps']} fps), the whole source recording."
+          f"Target video length: {t['drop_s'] + t['keep_s']:.2f} s ({t['drop'] + t['keep']} frames at {t['fps']} fps), the whole source recording."
           if t.get("edit") else
           f"Target video length: {t['render_s']:.2f} s ({t['render']} frames at {t['fps']} fps; {t['keep_s']:.2f} s kept"
           + (", anchored to the scene before" if t.get("anchored") else "") + ")."]
@@ -1938,14 +1943,20 @@ def brief(profile, project, scene, *, hears=False, read=None, max_images=12, off
     task = (("video editing" + (" + reference generation" if cast_photos else "")) if edit else
             "video continuation" if carry else "reference generation") + (" + keyframe completion" if frames else "")
     if att and scene["n"] > 1:
-        # D-464 (her 13/11: scene 2 on Latent relay redid scene 1's shot, its line and its music): ask "do we continue it?"
-        tl.append(f"ATTACHED TO SCENE {scene['n'] - 1} ({att}): this video goes on from the very end of scene {scene['n'] - 1}. "
-                  "Unless the REQUEST says otherwise (a new place, a time jump, a cut), CONTINUE that scene: [Shot 1] starts from "
-                  f"its END STATE — the same framing and camera, each person's pose and place, clothes, location, light; the music "
-                  f"goes on, it does not start again." + (f" Write [{task}] in the summary." if "summary" in fmt["fields"] else "")
-                  + f" Never repeat an action{'' if song else ' or a spoken line'} of scene {scene['n'] - 1}: they already happened. `stage:` only notes where "
-                  "each person stands: [Shot 1] never moves or places anybody (left / right / center / behind); the carried frames already show it, keep it, unless the REQUEST places them.")
-        if att == "Last frame":         # D-601 (hers): the picture IS frame 0: say it, a seamless transition, nobody jumps
+        summary = f" Write [{task}] in the summary." if "summary" in fmt["fields"] else ""
+        if edit:
+            # D-789: what goes on is the source recording, under EDIT_RULE: no END STATE of the writer's to hold against it
+            tl.append(f"ATTACHED TO SCENE {scene['n'] - 1} ({att}): the source recording goes on from the very end of scene "
+                      f"{scene['n'] - 1}.{summary}")
+        else:
+            # D-464 (her 13/11: scene 2 on Latent relay redid scene 1's shot, its line and its music): ask "do we continue it?"
+            tl.append(f"ATTACHED TO SCENE {scene['n'] - 1} ({att}): this video goes on from the very end of scene {scene['n'] - 1}. "
+                      "Unless the REQUEST says otherwise (a new place, a time jump, a cut), CONTINUE that scene: [Shot 1] starts from "
+                      f"its END STATE — the same framing and camera, each person's pose and place, clothes, location, light; the music "
+                      f"goes on, it does not start again.{summary}"
+                      + f" Never repeat an action{'' if song else ' or a spoken line'} of scene {scene['n'] - 1}: they already happened. `stage:` only notes where "
+                      "each person stands: [Shot 1] never moves or places anybody (left / right / center / behind); the carried frames already show it, keep it, unless the REQUEST places them.")
+        if att == "Last frame" and not edit:         # D-601 (hers): the picture IS frame 0: say it, a seamless transition, nobody jumps
             tl.append(f"FIRST FRAME = the exact last frame of scene {scene['n'] - 1}: the video starts ON that picture and continues it "
                       "seamlessly, a seamless transition with no cut. Same places, same light, same camera; nobody jumps, appears or "
                       "changes place in the first second; every move starts from where that picture leaves it.")
@@ -5909,7 +5920,8 @@ def write(profile, project, server, model, *, system=SYSTEM_AUTO, system_text=""
         return [nm for nm in people if nm.lower() not in act]
 
     def joined(s):
-        return s.get("attach") in ATTACHED and s["n"] > 1
+        # D-789: an attached Edit goes on with its source recording, not with the words of the scene before
+        return s.get("attach") in ATTACHED and s["n"] > 1 and not edits(s)
 
     def is_ping_pong(s):
         return bool(segs[s["uid"]].get("ping_pong"))

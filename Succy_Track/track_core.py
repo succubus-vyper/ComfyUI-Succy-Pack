@@ -133,7 +133,9 @@ def parse_track_data(raw: Any, total_s: float = 0.0) -> dict[str, Any]:
         "ends": ends,
         "slices": slices,
         "enhance_on": bool(data.get("enhance_on")),
+        "per_piece": data.get("per_piece") is not False,
         "focus": str(data.get("focus") or "").strip(),
+        "note": str(data.get("note") or "").strip(),
         "system": str(data.get("system") or "").strip(),
     }
 
@@ -168,6 +170,28 @@ def scene_numbers(count: int, skip: Any) -> list[int]:
     return out
 
 
+def piece_llm(parsed: dict[str, Any], i: int) -> dict[str, Any]:
+    """What the LLM block says of piece i (D-793): its own ✨ / Focus / Note, the ones for all where it has none; "Same for all"
+    (per_piece False) = only the ones for all."""
+    rows = parsed["slices"]
+    own = rows[i] if parsed["per_piece"] and i < len(rows) else {}
+    mode = own.get("enhance") or "inherit"
+    return {"enhance": mode, "enhance_on": mode == "on" or (mode == "inherit" and parsed["enhance_on"]),
+            "focus": own.get("focus") or parsed["focus"], "note": own.get("note") or parsed["note"], "seen": own.get("seen") or ""}
+
+
+def llm_rows(raw: Any) -> list[dict[str, Any]]:
+    """piece_llm of every row she wrote, even past her own cuts, and last the one of a row she never touched: a Succy Vid ref
+    may cut the song in more pieces than the Track."""
+    try:
+        data = raw if isinstance(raw, dict) else json.loads(raw or "{}")
+    except ValueError:
+        data = {}
+    rows = [x if isinstance(x, dict) else {} for x in data.get("slices") or []] if isinstance(data, dict) else []
+    parsed = parse_track_data({**data, "in_s": 0, "out_s": len(rows) + 1.0, "ends": [float(i + 1) for i in range(len(rows))]} if rows else data, 0)
+    return [piece_llm(parsed, i) for i in range(len(rows))] + [piece_llm(parsed, len(parsed["slices"]))]
+
+
 def build_slices(
     total_s: float,
     track_data: Any,
@@ -187,15 +211,11 @@ def build_slices(
     gain = _clamp(float(under_vol if under_vol is not None else DEFAULT_UNDER_VOL), 0.0, 100.0) / 100.0
     f_out = _clamp(float(fade_out or 0), 0.0, 50.0) / 100.0
     f_in = _clamp(float(fade_in or 0), 0.0, 50.0) / 100.0
-    global_enh = bool(parsed["enhance_on"])
-    global_focus = parsed["focus"]
     out = []
     for i, b in enumerate(parsed["ends"]):
         a = parsed["ends"][i - 1] if i else parsed["in_s"]
         meta = parsed["slices"][i]
         r = g if meta["role"] == "inherit" else meta["role"]
-        enh_mode = meta["enhance"]
-        enh_on = True if enh_mode == "on" else (False if enh_mode == "off" else global_enh)
         n = nums[i]
         dur = round(max(0.05, b - a), 4)
         out.append({
@@ -204,13 +224,9 @@ def build_slices(
             "start_s": round(float(a), 4),
             "end_s": round(float(b), 4),
             "duration_s": dur,
-            "note": meta["note"],
             "role": r,
             "mode": ROLE_MODE[r],
-            "enhance": enh_mode,
-            "enhance_on": enh_on,
-            "focus": meta["focus"] or global_focus,
-            "seen": meta["seen"],
+            **piece_llm(parsed, i),
             "gain": round(gain, 4),
             "fade_out_s": round(dur * f_out, 4) if (n + 1) in sk else 0.0,   # the music stops for a skipped scene
             "fade_in_s": round(dur * f_in, 4) if (n - 1) in sk else 0.0,     # ... and comes back after it

@@ -121,12 +121,18 @@ def timing(scene):
             **({"tail_drop": int(t["tail_drop"])} if t.get("tail_drop") else {}), **({"edit": True} if t.get("edit") else {})}
 
 
-def snap_keep(scene, target_keep_f, *, max_keep_f=None):
+def snap_keep(scene, target_keep_f, *, max_keep_f=None, sliced=False, tail=False):
     """D-693: the kept frame count H3 can really produce for this planned scene, nearest to target_keep_f (an anchored scene
     keeps 17k + 5 less its cut, a Sync-locked one keeps its whole 17k + 5 render, a New shot any count). Over max_keep_f it
     steps down by the grid, never below the smallest valid count. The Track snaps its cuts with it: the Collect lays the master
-    over the frames, so a cut that is not on the grid would drift the whole film. — Succubus"""
+    over the frames, so a cut that is not on the grid would drift the whole film.
+    D-790: sliced = the Edit source is cut where this keep ends (Succy Vid ref): any count from 5, on 17k + 5 - cut when tail
+    (the next scene takes its latent tail). — Succubus"""
     t, target = scene["time"], max(1, int(target_keep_f))
+    if t.get("edit") and sliced:
+        top = P.TRAINED_MAX - t["overlap"] if max_keep_f is None else min(P.TRAINED_MAX - t["overlap"], int(max_keep_f))
+        ok = [k for k in range(5, top + 1) if not tail or (k + t["overlap"]) % 17 == 5]
+        return min(ok, key=lambda k: abs(k - target)) if ok else target
     if t.get("edit"):                                     # D-749: the clip's own frames, wherever she cut the track
         return t["keep"]
     if t.get("locked"):

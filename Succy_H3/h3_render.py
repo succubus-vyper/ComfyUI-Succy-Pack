@@ -713,15 +713,16 @@ def _pad_tail(audio, seconds):
 def edit_clip(frames, audio, t):
     """D-749: the Edit source as H3 gets it: exactly the frames the scene keeps, then its last picture held up to the render (the
     core would cut a shorter clip down to 17k + 5 and H3 would invent the rest), its sound followed by silence. In RAM only: the
-    clip in the Run's cache and the file stay as they are. decode() cuts the held frames off the take's end."""
-    keep, render = int(t["keep"]), int(t["render"])
+    clip in the Run's cache and the file stay as they are. decode() cuts the held frames off the take's end. An anchored Edit
+    (D-789) has its `drop` head first: clip_media read it before the In."""
+    keep, render = int(t["drop"]) + int(t["keep"]), int(t["render"])
     if int(frames.shape[0]) != keep:
         print(f"[Succy H3] Edit source: {int(frames.shape[0])} frames read, {keep} planned: "
               + ("cut to the plan." if frames.shape[0] > keep else "its last picture is held for the rest."))
     frames = frames[:keep]
     if frames.shape[0] < render:
         frames = torch.cat([frames, frames[-1:].expand(render - frames.shape[0], *frames.shape[1:])])
-    return frames, _pad_tail(_cut_audio(audio, 0.0, t["keep_s"]), t["render_s"])
+    return frames, _pad_tail(_cut_audio(audio, 0.0, keep / core.const("FPS")), t["render_s"])
 
 
 class Backend:
@@ -810,11 +811,27 @@ class Backend:
             return load_picture(_input_path(item["file"]))[0]
         return self._remember(("img", item["id"]), load)
 
-    def clip_media(self, ref):
+    def clip_media(self, ref, t=None):
+        """t = the scene's Edit timing (h3_plan.edit_timing): its drop + keep frames are read from `drop` frames before the In
+        (D-789), so frame `drop` is the In and a clip snapped up to the grid reads its extra frame from the file. An In nearer
+        the file's start than the head: its first picture and silence stand in for the frames before the file."""
         item = self._item(ref)
         a, b = float(item.get("in_s") or 0.0), item.get("out_s")
-        return self._remember(("clip", item["id"]), lambda: _read_video(_input_path(item["file"]), a,
-                                                                        (float(b) - a) if b is not None else 0.0))
+        if t is None:
+            return self._remember(("clip", item["id"]), lambda: _read_video(_input_path(item["file"]), a,
+                                                                            (float(b) - a) if b is not None else 0.0))
+        fps, drop, keep = core.const("FPS"), int(t["drop"]), int(t["keep"])
+        head = min(drop, int(round(a * fps)))
+
+        def load():
+            fr, au = _read_video(_input_path(item["file"]), max(0.0, a - head / fps), (head + keep) / fps)
+            if head < drop:
+                fr = torch.cat([fr[:1].expand(drop - head, *fr.shape[1:]), fr])
+                if au is not None:
+                    w, sr = au["waveform"], int(au["sample_rate"])
+                    au = {**au, "waveform": torch.cat([w.new_zeros(*w.shape[:-1], int(round((drop - head) / fps * sr))), w], dim=-1)}
+            return fr, au
+        return self._remember(("clip", item["id"], drop, keep), load)
 
     def clip_sound(self, ref, seconds):
         item = self._item(ref)
@@ -990,8 +1007,9 @@ class Backend:
                 elif it["kind"] == "video" and it.get("carry"):
                     videos.append(carry)
                 elif it["kind"] == "video":
-                    fr, au = self.clip_media(it["ref"])
-                    if it.get("clip_role") == "edit" and t.get("edit"):
+                    edit = it.get("clip_role") == "edit" and t.get("edit")
+                    fr, au = self.clip_media(it["ref"], t if edit or self._item(it["ref"]).get("sliced") else None)
+                    if edit:
                         fr, au = edit_clip(fr, au, t)
                     videos.append((fr, au if it.get("sound_tag") else None))
                 elif it["kind"] == "audio" and it.get("track"):

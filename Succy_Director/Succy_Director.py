@@ -154,7 +154,12 @@ class Succy_Director:
                                                          "Scenes' pictures. Unplugged = the writer, if it sees; else no ✨ of pictures."}),
                 "engine_hears": ("SUCCY_LLM", {"lazy": True, "tooltip": "engine (hears) — a Succy LLM that hears: ✨ of the Scenes' audio. Unplugged = "
                                                           "the writer, if it hears; else no ✨ of audio."}),
-                "track": ("SUCCY_TRACK", {"lazy": True, "tooltip": "Master Audio Track (Succy - 🎵Audio Track): overrides slice durations, lyrics/notes, and Exclusive/Shared audio across Scenes."}),
+                "vid_ref": ("SUCCY_VID", {"lazy": True, "display_name": "Succy Vid ref",
+                                          "tooltip": "A long video cut in pieces (Succy Vid ref): each piece goes to its Scene, which picks "
+                                                     "its Attach and ✂ Edit / 🎞 Ref. With a Track ref too, the Vid ref decides the cuts."}),
+                "track": ("SUCCY_TRACK", {"lazy": True, "display_name": "Succy Track ref",
+                                          "tooltip": "Master Audio Track (Succy Track ref): overrides slice durations, lyrics/notes, and "
+                                                     "Exclusive/Shared audio across Scenes."}),
                 "options": ("STRING", {"default": '{"succy_protocol": true}', "tooltip": "Packed by the node: the model family, 🔒 Keep & edit of the prompts (yours, edited)."}),
                 # D-752: the ring before the Model family menu (the menu itself is packed in `options`); unplugged = the menu
                 "family": (DOOR, {"forceInput": True, "tooltip": "The model family from a wire (a text or a combo): " + " / ".join(FAMILIES) + "."}),
@@ -191,12 +196,12 @@ class Succy_Director:
         from h3_plan import caps_of
         if family is NOT_WIRED:
             family = packed_options(options).get("family")
-        if not caps_of(family)["audio"]:
-            return []
-        return [k for k in ("engine_hears", "track") if k in kw and kw[k] is None]
+        caps = caps_of(family)
+        want = (("engine_hears", "track") if caps["audio"] else ()) + (("vid_ref",) if caps["time"] else ())
+        return [k for k in want if k in kw and kw[k] is None]
 
     def run(self, system=L.SYSTEM_AUTO, calls=L.CALLS[0], write=L.WRITE[0], scene_n=1, retries=1, story="", cast=None,
-            scenes=None, engine=None, engine_sees=None, engine_hears=None, track=None, options="{}", family=NOT_WIRED, unique_id=None):
+            scenes=None, engine=None, engine_sees=None, engine_hears=None, vid_ref=None, track=None, options="{}", family=NOT_WIRED, unique_id=None):
         import director_scene as S
         lines = []
         options = packed_options(options)
@@ -219,7 +224,7 @@ class Succy_Director:
                            profile=family_of(options), story=story, system=system, system_text=system_text(system), calls=calls,
                            write_mode=write, scene_n=scene_n, retries=retries, cache=cache(), keys=keys(),
                            notify=notify, node_id=str(unique_id or ""), log=log, stop=_stop(), kept=kept_of(options),
-                           eyes=engine_sees, ears=engine_hears, track=track, relay_finish=bool(options.get("relay_finish")),
+                           eyes=engine_sees, ears=engine_hears, track=track, vid=vid_ref, relay_finish=bool(options.get("relay_finish")),
                            scene_movie=bool(options.get("scene_movie")), tunes=options.get("tunes"),
                            succy_protocol=options.get("succy_protocol"),
                            writer_switches={

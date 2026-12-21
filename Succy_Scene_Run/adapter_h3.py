@@ -889,7 +889,8 @@ def _apply_original_track(frames, film_audio, scene_list, ctx, fps):
         frame_end += int(fr.shape[0])
         b_out = min(out_w.shape[-1], sample_of(frame_end, out_sr, fps))
         sl = by_scene.get(int(sc.get("n") or 0))
-        if not sl or sl.get("mode") == "Skip" or b_out <= a_out or _edit_sound(sc):      # R45: no Under below the Edit's own sound
+        # R45: no Under below the Edit's own sound; a Guide replaces it (D-790: the Vid ref's video is the master)
+        if not sl or sl.get("mode") == "Skip" or b_out <= a_out or (_edit_sound(sc) and sl.get("mode") == "Shared"):
             continue
         want = b_out - a_out
         if int(fr.shape[0]) != sl["end_f"] - sl["start_f"]:

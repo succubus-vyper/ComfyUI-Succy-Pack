@@ -141,5 +141,6 @@ class Succy_Audio_Track:
             "original_audio": True,          # D-683: the Collect always lays the pristine track (Guide replaces, Under mixes)
             "source_hash": shash,
             "slices": slices,
+            "llm_rows": TC.llm_rows(track_data),
         }
         return (payload,)

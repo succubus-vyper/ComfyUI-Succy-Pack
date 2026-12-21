@@ -38,6 +38,9 @@ MODES = ("auto", "Reference", "First / Last", "Text only")
 ATTACHES = ("Latent relay", "Last frame + sound", "Last frame", "Carry clip", "New shot")   # h3_plan.ATTACHES, her usual first
 MENU_ATTACHES = tuple(a for a in ATTACHES if a != "Carry clip")   # D-601: the Scene's menu; Carry clip waits for a Scene Bridge way
 FITS = ("cut to the scene", "scene = audio length")
+VID_ROLES = ("edit", "ref")             # D-792: what the Scene does with its Succy Vid ref piece: ✂ Edit redoes it, 🎞 Ref follows it
+VID_SOUNDS = ("", "video", "off")          # D-795: the sound of this Scene's piece: the video's, or the Track's / its own ("" = as the Vid ref was saved)
+TRACK_MODES = ("", "Exclusive", "Shared", "Skip")   # D-792: its Succy Track ref cut ("" = as the Track says)
 # D-573 (her scene 2, 18/11 late: 3.0 s for a 7-word line + a fart = huudis rushed, or said nothing): a scene with
 # `#Name ["line"]` lines is made long enough to say them, a breath before, the effect after, ~1 s of closed lips at the end.
 # Never shorter than she set. D-574: it is the Scene's [A] button (option `speech_fit`, default OFF since D-590: the voices broke on pronouns, not on length); off = her number as it
@@ -71,7 +74,8 @@ OPTIONS = {"first_items": [], "last_items": [], "refs_items": [],
            "pics_text": "", "audio_text": "",
            "system": "",                     # D-437: the ✨ system ("" / ours = our question alone; else her .md)
            "cast": [],                       # D-485: the scene's CAST [{name, off: [Anna_img_2...]}] ([] = the scene before's)
-           "cast_hold": []}                  # Audit 07: hidden tile switches and D-756 overrides for inherited/story Subjects
+           "cast_hold": [],                  # Audit 07: hidden tile switches and D-756 overrides for inherited/story Subjects
+           "vid_role": "edit", "track_mode": "", "vid_sound": ""}   # D-792: the Scene's own choices for its Vid ref piece and its Track cut
 
 QUESTIONS = {
     "image": "Describe this picture for a video model: who or what is in it, pose, framing, light, place. Only what is visible.",
@@ -152,6 +156,12 @@ def options_of(raw):
             out[k] = v if v in MODES else dv
         elif k == "fit":
             out[k] = v if v in FITS else dv
+        elif k == "vid_role":
+            out[k] = v if v in VID_ROLES else dv
+        elif k == "track_mode":
+            out[k] = v if v in TRACK_MODES else dv
+        elif k == "vid_sound":
+            out[k] = v if v in VID_SOUNDS else dv
         else:
             out[k] = str(v if v is not None else "").strip()
     return out
@@ -312,6 +322,12 @@ def scene(story="", source="LLM", duration=5.0, attach=ATTACHES[0], opts=None, s
         sc["cast_nobody"] = True         # the Director: no one here, and no CAST taken from the scene before
     if fx_items:                         # the other audios: FX of this scene (each its own tag in the story)
         sc["fx_items"] = fx_items
+    if o["vid_role"] != "edit":          # D-792: read by director_run where a Vid ref piece / a Track cut lands
+        sc["vid_role"] = o["vid_role"]
+    if o["track_mode"]:
+        sc["track_mode"] = o["track_mode"]
+    if o["vid_sound"]:
+        sc["vid_sound"] = o["vid_sound"]
     if o["ping_pong"]:                   # D-601: read by the Bridge / Collect (the glue, the next scene's join), never by the writer
         sc["ping_pong"] = o["ping_pong"]                 # 1 / 2 / 3 = the way back's speed
     s = seed_of(seed)
